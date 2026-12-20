@@ -1,0 +1,20 @@
+<button @onclick="ToggleHint">
+    @(isVisible ? "Скрыть подсказку" : "Показать подсказку")
+</button>
+
+@if (isVisible)
+{
+    <p>@Text</p>
+}
+
+@code {
+    [Parameter]
+    public string Text { get; set; } = "";
+
+    private bool isVisible = false;
+
+    private void ToggleHint()
+    {
+        isVisible = !isVisible;
+    }
+}
