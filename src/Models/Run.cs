@@ -2,7 +2,7 @@ namespace BugRoom.Models;
 
 public class Run
 {
-    private const int MaxHints = 3;
+    internal const int MaxHints = 3;
 
     public int Id { get; private set; }
 
