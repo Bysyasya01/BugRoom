@@ -4,6 +4,8 @@ using BugRoom.Models;
 using BugRoom.Models.Challenges;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using BugRoom.Enums;
+using BugRoom.Exceptions;
 
 namespace BugRoom.Services;
 
@@ -129,6 +131,136 @@ public class RunService
         }
 
         return content.Hints[hintIndex];
+    }
+
+    public async Task<CheckResultDto?> SubmitSolutionAsync(
+    int profileId,
+    int runId,
+    SolutionDto solution)
+    {
+        await using var db = await _dbFactory.CreateDbContextAsync();
+
+        await using var transaction =
+            await db.Database.BeginTransactionAsync();
+
+        // Получаем активное прохождение
+        Run? run = await db.Runs
+            .FromSql($"""
+                SELECT * FROM runs
+                WHERE id = {runId}
+                AND profile_id = {profileId}
+                AND score_xp IS NULL
+                FOR UPDATE
+                """)
+            .SingleOrDefaultAsync();
+
+        if (run == null)
+            return null;
+
+        // Получаем задание
+        ChallengeEntity entity = await db.Challenges
+            .AsNoTracking()
+            .SingleAsync(c => c.Code == run.ChallengeCode);
+
+        ChallengeContent content =
+            _challengeService.ReadContent(entity);
+
+        Challenge challenge =
+            _challengeService.CreateChallenge(entity.Kind, content);
+
+        // Проверяем решение
+        CheckStatus status;
+        AttemptStep step;
+        string? lineError = null;
+
+        bool isAnalysis = entity.Kind == ChallengeType.LogAnalysis;
+
+        try
+        {
+            status = challenge.CheckSolution(solution);
+
+            step = isAnalysis
+                ? AttemptStep.Analysis
+                : AttemptStep.Replacement;
+        }
+        catch (IncorrectLineException ex)
+        {
+            status = CheckStatus.IncorrectLine;
+            step = AttemptStep.Line;
+            lineError = ex.Message;
+        }
+
+        // Неполный ответ не считается попыткой
+        if (status == CheckStatus.Incomplete)
+        {
+            return new CheckResultDto
+            {
+                Status = status,
+                Message = isAnalysis
+                    ? "Выбери файл, строку, причину ошибки и действие."
+                    : "Выбери файл, строку и введи исправленную строку целиком."
+            };
+        }
+
+        // Создаём попытку
+        Attempt attempt = new Attempt
+        {
+            RunId = run.Id,
+            Step = step,
+            HintsUsed = run.HintsUsed,
+            IsCorrect = status == CheckStatus.Correct
+        };
+
+        db.Attempts.Add(attempt);
+
+        string message;
+        int? addedXp = null;
+
+        // Обрабатываем правильное решение
+        if (status == CheckStatus.Correct)
+        {
+            int? bestXp = await db.Runs
+                .Where(r => r.ProfileId == profileId
+                    && r.ChallengeCode == run.ChallengeCode
+                    && r.ScoreXp != null)
+                .MaxAsync(r => r.ScoreXp);
+
+            int scoreXp = _experienceService.CalculateRunXp(
+                entity.BaseXp,
+                run.HintsUsed
+            );
+
+            addedXp = Math.Max(0, scoreXp - (bestXp ?? 0));
+
+            run.Complete(scoreXp);
+
+            message = "Задание успешно решено!";
+        }
+        else if (lineError != null)
+        {
+            message = lineError;
+        }
+        else
+        {
+            message = isAnalysis
+                ? "Строка выбрана верно. Проверь причину ошибки и действие."
+                : "Строка выбрана верно. Проверь своё исправление.";
+        }
+
+        // Сохраняем изменения
+        await db.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        return new CheckResultDto
+        {
+            Status = status,
+            Message = message,
+            ScoreXp = run.ScoreXp,
+            AddedXp = addedXp,
+            Explanation = status == CheckStatus.Correct
+                ? content.Explanation
+                : null
+        };
     }
 
     private static RunDto CreateRunDto(
