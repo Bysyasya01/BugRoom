@@ -1,0 +1,330 @@
+[
+  {
+    "Code": "BR-001",
+    "Title": "Куда пропали отели?",
+    "Category": "Nginx",
+    "Kind": "ConfigurationFix",
+    "Difficulty": "Easy",
+    "BaseXp": 100,
+    "Content": {
+      "Description": "09:10. Оператор ищет в Казани отель «Маяк». Главная страница открывается, но поиск возвращает 502 Bad Gateway. С того же ноутбука разработчик получает список отелей напрямую. Утром Nginx перенесли в контейнер. Оба сервиса теперь работают в одной сети.",
+      "Instruction": "Сравни прямой запрос и запрос через Nginx. Найди ошибочную строку в nginx.conf и введи исправленную директиву целиком, включая точку с запятой. Сохрани имя сервиса и путь запроса. Настройки Compose менять нельзя.",
+      "Files": [
+        {
+          "Name": "nginx.conf",
+          "Lines": [
+            "server {",
+            "    listen 80;",
+            "    server_name localhost;",
+            "",
+            "    location = /health {",
+            "        return 200 \"gateway ok\";",
+            "    }",
+            "",
+            "    location /api/ {",
+            "        proxy_set_header Host $host;",
+            "        proxy_set_header X-Real-IP $remote_addr;",
+            "        proxy_pass http://backend:7777;",
+            "        proxy_read_timeout 30s;",
+            "    }",
+            "",
+            "    location / {",
+            "        root /usr/share/nginx/html;",
+            "        index index.html;",
+            "    }",
+            "}"
+          ]
+        },
+        {
+          "Name": "compose.yaml",
+          "Lines": [
+            "services:",
+            "  backend:",
+            "    build: ./backend",
+            "    command: uvicorn app:app --host 0.0.0.0 --port 8000",
+            "    ports:",
+            "      - \"7777:8000\"",
+            "",
+            "  gateway:",
+            "    image: nginx:alpine",
+            "    ports:",
+            "      - \"8080:80\"",
+            "    volumes:",
+            "      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro",
+            "      - ./site:/usr/share/nginx/html:ro",
+            "    depends_on:",
+            "      - backend"
+          ]
+        },
+        {
+          "Name": "проверки.txt",
+          "Lines": [
+            "Запросы с одного ноутбука, 11 мая",
+            "",
+            "09:10:01  GET http://localhost:8080/",
+            "          200 OK — страница поиска",
+            "",
+            "09:10:04  GET http://localhost:8080/health",
+            "          200 OK — gateway ok",
+            "",
+            "09:10:11  GET http://localhost:7777/api/hotels?city=Kazan",
+            "          200 OK — [{\"id\":42,\"name\":\"Маяк\"}]",
+            "",
+            "09:10:15  GET http://localhost:8080/api/hotels?city=Kazan",
+            "          502 Bad Gateway"
+          ]
+        },
+        {
+          "Name": "services.log",
+          "Lines": [
+            "09:09:52 backend  INFO  Application startup complete",
+            "09:09:52 backend  INFO  Listening on 0.0.0.0:8000",
+            "09:09:55 gateway  INFO  Ready for requests",
+            "09:10:01 gateway  INFO  GET / 200",
+            "09:10:04 gateway  INFO  GET /health 200",
+            "09:10:11 backend  INFO  GET /api/hotels?city=Kazan 200",
+            "09:10:15 gateway  ERROR connect() failed (111: Connection refused)",
+            "09:10:15 gateway  ERROR upstream: http://172.20.0.2:7777/api/hotels?city=Kazan",
+            "09:10:15 gateway  INFO  GET /api/hotels?city=Kazan 502"
+          ]
+        }
+      ],
+      "CorrectFile": "nginx.conf",
+      "CorrectLine": 12,
+      "Fields": [
+        {
+          "Key": "replacement",
+          "Label": "Исправленная директива целиком",
+          "CorrectValue": "proxy_pass http://backend:8000;",
+          "Options": []
+        }
+      ],
+      "Hints": [
+        "Сравни /health и /api/hotels в nginx.conf. Какой из этих запросов требует связи с другим контейнером?",
+        "Найди в services.log порт, на котором запустился backend, и порт в строке upstream. Совпадают ли они?",
+        "В записи 7777:8000 первый порт нужен ноутбуку. Nginx работает в общей сети с backend. В директиве proxy_pass укажи порт внутри контейнера."
+      ],
+      "Explanation": "В строке «proxy_pass http://backend:8000;» указан порт приложения. Порт 7777 опубликован на ноутбуке, а внутри общей сети приложение слушает 8000. Проверка /health проходила даже при сбое, потому что Nginx отвечал на неё сам. После исправления запрос через localhost:8080/api/hotels?city=Kazan должен вернуть 200 и отель «Маяк», как и прямой запрос."
+    }
+  },
+  {
+    "Code": "BR-002",
+    "Title": "Две брони на один день",
+    "Category": "Python",
+    "Kind": "CodeReview",
+    "Difficulty": "Easy",
+    "BaseXp": 100,
+    "Content": {
+      "Description": "11:25. В отеле «Маяк» номер 214 занят с 12 по 15 мая включительно. На стойке регистрации заметили, что сервис разрешает новый заезд уже 15 мая. В соседних номерах проверка работает. Нужно исправить расчёт доступности, сохранив запрет на заселение во время ремонта.",
+      "Instruction": "Сопоставь правила отеля, данные номеров и результаты проверок. В booking.py выбери строку, из-за которой расходятся ожидаемый и фактический результаты. Введи исправленное присваивание целиком, сохранив имена переменных и их порядок. Начальный отступ можно опустить.",
+      "Files": [
+        {
+          "Name": "booking.py",
+          "Lines": [
+            "from datetime import date",
+            "",
+            "def check_arrival(room: dict, arrival: date) -> str:",
+            "    \"\"\"Проверяет дату заезда после последней брони.",
+            "",
+            "    arrival — дата заезда нового гостя.",
+            "    last_departure — день выезда предыдущего гостя.",
+            "    \"\"\"",
+            "    if room[\"maintenance\"]:",
+            "        return \"Ремонт\"",
+            "",
+            "    if room[\"last_departure\"] is None:",
+            "        return \"Свободен\"",
+            "",
+            "    departure = date.fromisoformat(room[\"last_departure\"])",
+            "    available = arrival >= departure",
+            "",
+            "    if available:",
+            "        return \"Свободен\"",
+            "    return \"Занят\""
+          ]
+        },
+        {
+          "Name": "правила.txt",
+          "Lines": [
+            "Отель «Маяк» · Памятка администратора",
+            "",
+            "1. Во время ремонта заселять гостей нельзя.",
+            "2. Если броней нет и ремонт не идёт, номер свободен.",
+            "3. День выезда целиком входит в действующую бронь.",
+            "   Следующего гостя можно принять на следующий день.",
+            "4. Проверяем новые заезды с даты начала последней брони.",
+            "   Свободные дни между прошлыми бронями здесь не ищем.",
+            "",
+            "Пример. При выезде 8 июня ближайший заезд — 9 июня."
+          ]
+        },
+        {
+          "Name": "rooms.json",
+          "Lines": [
+            "{",
+            "  \"214\": {",
+            "    \"maintenance\": false,",
+            "    \"last_departure\": \"2027-05-15\"",
+            "  },",
+            "  \"215\": {",
+            "    \"maintenance\": false,",
+            "    \"last_departure\": null",
+            "  },",
+            "  \"216\": {",
+            "    \"maintenance\": true,",
+            "    \"last_departure\": null",
+            "  }",
+            "}"
+          ]
+        },
+        {
+          "Name": "проверки.csv",
+          "Lines": [
+            "Номер,Заезд,Ожидается,Получено",
+            "214,2027-05-14,Занят,Занят",
+            "214,2027-05-15,Занят,Свободен",
+            "214,2027-05-16,Свободен,Свободен",
+            "214,2027-05-20,Свободен,Свободен",
+            "215,2027-05-15,Свободен,Свободен",
+            "216,2027-05-16,Ремонт,Ремонт"
+          ]
+        }
+      ],
+      "CorrectFile": "booking.py",
+      "CorrectLine": 16,
+      "Fields": [
+        {
+          "Key": "replacement",
+          "Label": "Исправленная строка Python целиком",
+          "CorrectValue": "available = arrival > departure",
+          "Options": []
+        }
+      ],
+      "Hints": [
+        "Найди в проверках единственное расхождение. Что отличает дату в этой строке от соседних дат для номера 214?",
+        "Для номера 214 ремонт выключен, а дата выезда задана. Проследи, какие две ветки кода функция пропустит.",
+        "Подставь 15 мая с обеих сторон сравнения. Когда даты совпадают, available должно быть False. На следующий день значение должно стать True."
+      ],
+      "Explanation": "Исправленная строка — available = arrival > departure. При одинаковых датах оператор >= давал True. Строгое сравнение оставляет 15 мая занятым и разрешает заезд с 16 мая. У номера 215 нет предыдущей брони, а номер 216 на ремонте. В обоих случаях функция возвращает результат до сравнения дат."
+    }
+  },
+  {
+    "Code": "BR-003",
+    "Title": "Подтверждения застряли",
+    "Category": "Celery",
+    "Kind": "LogAnalysis",
+    "Difficulty": "Easy",
+    "BaseXp": 100,
+    "Content": {
+      "Description": "18:42. В отеле «Маяк» подтвердили бронь № 317 на 16–18 мая. Сайт показал номер брони, но письмо не пришло. После обновления запущен один обработчик Celery. Синхронизация номеров по-прежнему работает. Нужно вернуть отправку писем и сохранить синхронизацию.",
+      "Instruction": "Проследи путь задачи mail-982. Выбери в журнале строку, которая показывает, какие очереди обработчик слушает после запуска. Затем выбери причину сбоя и одно действие. Маршруты отправителя менять нельзя, второй обработчик запускать нельзя.",
+      "Files": [
+        {
+          "Name": "api.log",
+          "Lines": [
+            "18:40:50 INFO  Database connection established",
+            "18:40:52 INFO  Task broker connected",
+            "18:41:01 INFO  POST /bookings hotel=42 room=214",
+            "18:41:02 INFO  Booking #317 saved arrival=2027-05-16 departure=2027-05-18",
+            "18:41:03 INFO  Published id=mail-982 task=send_confirmation queue=mail booking=317",
+            "18:41:03 INFO  POST /bookings 201 Created",
+            "18:41:07 INFO  Published id=sync-143 task=sync_rooms queue=default",
+            "18:41:12 INFO  GET /bookings/317 200 OK status=confirmed",
+            "18:41:35 INFO  Published id=mail-983 task=send_confirmation queue=mail booking=318"
+          ]
+        },
+        {
+          "Name": "worker.log",
+          "Lines": [
+            "18:40:00 INFO  worker-1 starting",
+            "18:40:01 WARN  Broker unavailable, retrying in 2 seconds",
+            "18:40:03 INFO  Broker connected",
+            "18:40:04 INFO  Registered tasks: send_confirmation, sync_rooms",
+            "18:40:05 INFO  Subscribed queues=[default]",
+            "18:40:06 INFO  worker-1 ready",
+            "18:41:08 INFO  Received sync_rooms id=sync-143",
+            "18:41:09 INFO  Succeeded sync_rooms id=sync-143",
+            "18:41:30 INFO  Heartbeat OK",
+            "18:42:00 INFO  Heartbeat OK"
+          ]
+        },
+        {
+          "Name": "routing.py",
+          "Lines": [
+            "task_default_queue = \"default\"",
+            "",
+            "task_routes = {",
+            "    \"send_confirmation\": {\"queue\": \"mail\"},",
+            "    \"sync_rooms\": {\"queue\": \"default\"},",
+            "}"
+          ]
+        },
+        {
+          "Name": "очереди.txt",
+          "Lines": [
+            "Состояние очередей · 11 мая",
+            "",
+            "Время     Очередь   Ожидают   Обработчиков",
+            "18:40:30  default         0              1",
+            "18:40:30  mail            0              0",
+            "18:41:15  default         0              1",
+            "18:41:15  mail            1              0",
+            "18:42:00  default         0              1",
+            "18:42:00  mail            2              0",
+            "",
+            "Активен один процесс worker-1.",
+            "Последняя успешная синхронизация в 18:41:09."
+          ]
+        }
+      ],
+      "CorrectFile": "worker.log",
+      "CorrectLine": 5,
+      "Fields": [
+        {
+          "Key": "reason",
+          "Label": "Почему не пришло письмо?",
+          "CorrectValue": "queue",
+          "Options": [
+            {
+              "Id": "broker",
+              "Text": "Обработчик потерял связь с брокером и не смог подключиться снова."
+            },
+            {
+              "Id": "queue",
+              "Text": "Задача попала в mail, но обработчик слушает только default."
+            },
+            {
+              "Id": "task",
+              "Text": "При запуске обработчик не зарегистрировал задачу send_confirmation."
+            }
+          ]
+        },
+        {
+          "Key": "action",
+          "Label": "Как восстановить обе функции?",
+          "CorrectValue": "both",
+          "Options": [
+            {
+              "Id": "only",
+              "Text": "Переключить обработчик с default на mail."
+            },
+            {
+              "Id": "restart",
+              "Text": "Перезапустить API, сохранив текущие настройки обработчика."
+            },
+            {
+              "Id": "both",
+              "Text": "Подписать один обработчик на обе очереди — default и mail."
+            }
+          ]
+        }
+      ],
+      "Hints": [
+        "Сравни идентификаторы mail-982 и sync-143 в двух журналах. Какую из этих задач обработчик действительно получил?",
+        "Посмотри, что произошло после предупреждения о брокере. Могла ли пройти синхронизация в 18:41:09, если связь так и не восстановилась?",
+        "Регистрация задачи означает, что обработчик умеет её выполнять. Подписка определяет, откуда он получает задания. Сравни Subscribed queues с маршрутами обоих типов задач."
+      ],
+      "Explanation": "Задачу mail-982 отправили в mail. В 18:40:03 связь с брокером восстановилась. Через секунду обработчик сообщил, что знает обе задачи. Затем он подписался только на default. Поэтому sync-143 выполнилась, а два письма остались ждать. Нужны обе подписки. Если оставить только mail, остановится синхронизация номеров. В журнале должна появиться запись о получении mail-982, затем об успешном выполнении. Проверь также, что новая задача sync_rooms проходит. Повторно создавать бронь или отправлять ту же задачу вручную не требуется."
+    }
+  }
+]

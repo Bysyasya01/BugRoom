@@ -3,6 +3,8 @@ using DotNetEnv;
 using Npgsql;
 using BugRoom.Data;
 using Microsoft.EntityFrameworkCore;
+using BugRoom.Services;
+using BugRoom.Data.Seed;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -27,11 +29,29 @@ builder.Services.AddDbContextFactory<BugRoomDbContext>(
     options => options.UseNpgsql(connectionString)
 );
 
+// Регистрация сервисов приложения
+builder.Services.AddScoped<ExperienceService>();
+builder.Services.AddScoped<RankService>();
+builder.Services.AddScoped<ProfileService>();
+builder.Services.AddScoped<ChallengeService>();
+builder.Services.AddScoped<RunService>();
+
 // Add services to the container.
 builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents();
 
 var app = builder.Build();
+
+// Первоначальное наполнение базы данных
+var dbFactory = app.Services
+    .GetRequiredService<IDbContextFactory<BugRoomDbContext>>();
+
+int addedCount = await DatabaseSeeder.SeedAsync(
+    dbFactory,
+    app.Environment.ContentRootPath
+);
+
+Console.WriteLine($"Добавлено новых заданий: {addedCount}");
 
 // Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
