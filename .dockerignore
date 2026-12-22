@@ -1,0 +1,8 @@
+.git
+.vscode
+docs
+**/bin
+**/obj
+**/.env
+**/.env.*
+**/*.user
