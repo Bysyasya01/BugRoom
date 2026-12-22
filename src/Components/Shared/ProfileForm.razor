@@ -1,0 +1,104 @@
+@inject ProfileService Profiles
+@inject NavigationManager Navigation
+@inject ILogger<ProfileForm> Log
+
+<form class="profile-form" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+    <h2>@(User == null ? "Новый профиль" : "Редактирование профиля")</h2>
+    <label for="profile-name">Имя</label>
+    <input id="profile-name" type="text" placeholder="Например, Николай"
+           autocomplete="off" disabled="@busy" @bind="name" @bind:event="oninput" />
+    <fieldset disabled="@busy">
+        <legend>Аватар</legend>
+        <div class="avatars">
+            @foreach (var option in avatars)
+            {
+                <button type="button" class="avatar-choice" aria-label="@option.Value"
+                        title="@option.Value" aria-pressed="@(icon == option.Key ? "true" : "false")"
+                        @onclick="() => icon = option.Key">
+                    <Avatar Name="@name" Icon="@option.Key" />
+                </button>
+            }
+        </div>
+    </fieldset>
+    @if (error != null)
+    {
+        <p role="alert" class="message error">@error</p>
+    }
+    <div class="actions">
+        <button class="primary" type="submit" disabled="@busy">
+            @(User == null ? "Создать профиль" : "Сохранить")
+        </button>
+        @if (OnCancel.HasDelegate)
+        {
+            <button type="button" class="secondary" disabled="@busy" @onclick="OnCancel">Отмена</button>
+        }
+    </div>
+</form>
+
+@code {
+    [Parameter] public ProfileDto? User { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+    [Parameter] public EventCallback OnSaved { get; set; }
+
+    private readonly Dictionary<string, string> avatars = new()
+    {
+        ["initial"] = "Первая буква имени",
+        ["bug"] = "Божья коровка",
+        ["code"] = "Код",
+        ["star"] = "Звезда",
+        ["terminal"] = "Терминал"
+    };
+
+    private string name = "";
+    private string icon = "initial";
+    private string? error;
+    private bool busy;
+
+    protected override void OnInitialized()
+    {
+        if (User != null)
+        {
+            name = User.Name;
+            icon = User.Avatar;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (busy) return;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            error = "Введи имя профиля.";
+            return;
+        }
+
+        busy = true;
+        error = null;
+        try
+        {
+            if (User == null)
+            {
+                ProfileDto created = await Profiles.CreateProfileAsync(name.Trim(), icon);
+                Navigation.NavigateTo($"/catalog/{created.Id}");
+            }
+            else
+            {
+                await Profiles.UpdateProfileAsync(User.Id, name.Trim(), icon);
+                await OnSaved.InvokeAsync();
+            }
+        }
+        catch (ArgumentException ex)
+        {
+            error = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Ошибка при сохранении профиля");
+            error = "Не удалось сохранить профиль. Проверь подключение к БД.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

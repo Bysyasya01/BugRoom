@@ -1,0 +1,284 @@
+@page "/task/{ProfileId:int}/{Code}"
+@inject ProfileService Profiles
+@inject RunService Runs
+@inject ExperienceService Experience
+@inject ILogger<Solve> Log
+
+<PageTitle>@(run?.Challenge.Title ?? "Задание") · BugRoom</PageTitle>
+<TopBar User="@user" />
+
+@if (run == null || user == null)
+{
+    <PageNotice Loading="@(error == null)" Message="@error" />
+}
+else if (result?.Status == CheckStatus.Correct)
+{
+    <main class="wrap profile panel result" role="status">
+        <p class="solved">✓ @result.Message</p>
+        <h1>@run.Challenge.Title</h1>
+        <div class="summary">
+            <div><span>За решение</span><strong>@result.ScoreXp XP</strong></div>
+            <div><span>К опыту профиля</span><strong>+@result.AddedXp XP</strong></div>
+            <div><span>Подсказки</span><strong>@run.OpenedHints.Count из @run.HintLimit</strong></div>
+        </div>
+        @if (result.AddedXp < result.ScoreXp)
+        {
+            <p>В общий опыт засчитывается только улучшение твоего рекорда.</p>
+        }
+        <h2>Разбор решения</h2>
+        <p>@result.Explanation</p>
+        <div class="actions">
+            <a class="primary" href="/catalog/@ProfileId">К заданиям</a>
+            <button type="button" class="secondary" @onclick="OpenAsync">Решить ещё раз</button>
+        </div>
+    </main>
+}
+else
+{
+    var file = run.Files[tab];
+    int xp = Experience.CalculateRunXp(run.Challenge.BaseXp, run.OpenedHints.Count);
+
+    <main class="wrap panel workspace">
+        <div class="section-title">
+            <h1>@run.Challenge.Title</h1>
+            <ChallengeInfo Item="@run.Challenge" CurrentXp="@xp" />
+        </div>
+        <p class="description">@run.Description</p>
+        <p class="instruction">@run.Instruction</p>
+
+        <section class="viewer" aria-label="Файлы задания">
+            <div class="file-tabs" role="group" aria-label="Выбери файл">
+                @for (int i = 0; i < run.Files.Count; i++)
+                {
+                    int index = i;
+                    <button type="button" aria-pressed="@(tab == index ? "true" : "false")"
+                            @onclick="() => tab = index">@run.Files[index].Name</button>
+                }
+            </div>
+            @* При переключении вкладок сохраняем выбор, пока игрок не нажмёт другую строку. *@
+            <div class="source" @key="file.Name" aria-label="@file.Name">
+                <div class="lines">
+                    @for (int i = 0; i < file.Lines.Count; i++)
+                    {
+                        int number = i + 1;
+                        bool active = selectedFile == file.Name && selectedLine == number;
+                        <button type="button" class="line" aria-pressed="@(active ? "true" : "false")"
+                                disabled="@(busy || stale)" @onclick="() => SelectLine(file.Name, number)">
+                            <span class="line-number">@number</span><code>@file.Lines[i]</code>
+                        </button>
+                    }
+                </div>
+            </div>
+        </section>
+
+        <form class="answer" @onsubmit="SubmitAsync" @onsubmit:preventDefault>
+            <div class="answer-title">
+                <div>
+                    <strong>@(run.Challenge.Kind == ChallengeType.LogAnalysis ? "Ответ" : "Исправление")</strong>
+                    <span class="chosen" aria-live="polite">
+                        @(selectedLine == null ? "Выбери строку" : $"{selectedFile}, строка {selectedLine}")
+                    </span>
+                </div>
+                @if (run.OpenedHints.Count < run.HintLimit)
+                {
+                    int nextXp = Experience.CalculateRunXp(run.Challenge.BaseXp, run.OpenedHints.Count + 1);
+                    <button class="hint" type="button" @onclick="UseHintAsync" disabled="@(busy || stale)">
+                        <svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor"
+                             stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M9 18v-1q0-1.6-2-3.6a7 7 0 1 1 10 0Q15 15.4 15 17v1Zm1 3h4"/>
+                        </svg>
+                        Подсказка <span>−@(xp - nextXp) XP</span>
+                    </button>
+                }
+            </div>
+
+            @if (run.OpenedHints.Count > 0)
+            {
+                <div class="hints" aria-live="polite">
+                    <strong>Подсказки · @run.OpenedHints.Count из @run.HintLimit</strong>
+                    <ol>
+                        @foreach (var hint in run.OpenedHints)
+                        {
+                            <li>@hint</li>
+                        }
+                    </ol>
+                </div>
+            }
+
+            <div class="answer-row">
+                <div class="fields">
+                    @foreach (var field in run.Fields)
+                    {
+                        @if (field.Options.Count == 0)
+                        {
+                            <input type="text" class="replacement" spellcheck="false" autocomplete="off"
+                                   aria-label="@field.Label" placeholder="@field.Label"
+                                   disabled="@(busy || stale)" @bind="answers[field.Key]"
+                                   @bind:event="oninput" @bind:after="ClearFeedback" />
+                        }
+                        else
+                        {
+                            <div>
+                                <label for="field-@field.Key">@field.Label</label>
+                                <select id="field-@field.Key" disabled="@(busy || stale)"
+                                        @bind="answers[field.Key]" @bind:after="ClearFeedback">
+                                    <option value="">Выбери вариант</option>
+                                    @foreach (var option in field.Options)
+                                    {
+                                        <option value="@option.Id">@option.Text</option>
+                                    }
+                                </select>
+                                @if (answers[field.Key] != "")
+                                {
+                                    <small class="mobile-option">@field.Options.FirstOrDefault(o => o.Id == answers[field.Key])?.Text</small>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+                <button class="primary" type="submit" disabled="@(busy || stale)">Проверить</button>
+            </div>
+            @if (result != null)
+            {
+                <p class="message @(result.Status == CheckStatus.Incomplete ? "notice" : "error")"
+                   role="alert">@result.Message</p>
+            }
+            @if (error != null)
+            {
+                <p class="message error" role="alert">@error</p>
+            }
+            @if (stale)
+            {
+                <a class="secondary" href="/catalog/@ProfileId">К заданиям</a>
+            }
+        </form>
+    </main>
+}
+
+@code {
+    [Parameter] public int ProfileId { get; set; }
+    [Parameter] public string Code { get; set; } = "";
+
+    private ProfileDto? user;
+    private RunDto? run;
+    private CheckResultDto? result;
+    private int tab;
+    private string? selectedFile;
+    private int? selectedLine;
+    private Dictionary<string, string> answers = new();
+    private string? error;
+    private bool busy;
+    private bool stale;
+
+    protected override Task OnParametersSetAsync() => OpenAsync();
+
+    private async Task OpenAsync()
+    {
+        run = null;
+        tab = 0;
+        selectedFile = null;
+        selectedLine = null;
+        answers.Clear();
+        stale = false;
+        ClearFeedback();
+
+        try
+        {
+            user = await Profiles.GetProfileAsync(ProfileId);
+            if (user == null)
+            {
+                error = "Профиль не найден.";
+                return;
+            }
+
+            RunDto? opened = await Runs.OpenRunAsync(ProfileId, Code);
+            if (opened == null || opened.Files.Count == 0 || opened.Fields.Count == 0)
+            {
+                error = "Задание не найдено или в нём нет материалов.";
+                return;
+            }
+
+            foreach (var field in opened.Fields)
+                answers[field.Key] = "";
+
+            run = opened;
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Ошибка открытия задания {Code}", Code);
+            error = "Не удалось открыть задание. Вернись в каталог и попробуй снова.";
+        }
+    }
+
+    private void SelectLine(string name, int number)
+    {
+        selectedFile = name;
+        selectedLine = number;
+        ClearFeedback();
+    }
+
+    private void ClearFeedback()
+    {
+        result = null;
+        error = null;
+    }
+
+    private void MarkStale()
+    {
+        stale = true;
+        error = "Состояние прохождения изменилось. Открой задание из каталога ещё раз.";
+    }
+
+    private async Task UseHintAsync()
+    {
+        if (run == null || busy || stale || run.OpenedHints.Count >= run.HintLimit) return;
+        busy = true;
+        ClearFeedback();
+        try
+        {
+            string? hint = await Runs.UseHintAsync(ProfileId, run.RunId);
+            if (hint == null)
+                MarkStale();
+            else
+                run.OpenedHints.Add(hint);
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Ошибка получения подсказки");
+            error = "Не удалось получить подсказку. Открой задание заново.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private async Task SubmitAsync()
+    {
+        if (run == null || busy || stale || result?.Status == CheckStatus.Correct) return;
+        busy = true;
+        ClearFeedback();
+        try
+        {
+            // Порядок проверки и начисление опыта определяет RunService.
+            var solution = new SolutionDto
+            {
+                SelectedFile = selectedFile,
+                SelectedLine = selectedLine,
+                Answers = new Dictionary<string, string>(answers)
+            };
+            result = await Runs.SubmitSolutionAsync(ProfileId, run.RunId, solution);
+            if (result == null)
+                MarkStale();
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Ошибка проверки решения");
+            error = "Не удалось проверить ответ. Проверь подключение и повтори отправку.";
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+}

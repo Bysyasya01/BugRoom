@@ -1,22 +1,63 @@
-﻿@page "/"
+@page "/"
+@inject ProfileService Profiles
+@inject ILogger<Home> Log
 
-<PageTitle>BugRoom — Главная</PageTitle>
+<PageTitle>Профили · BugRoom</PageTitle>
+<TopBar />
+<main class="wrap compact panel">
+    <h1>Кто будет решать?</h1>
+    <p class="intro">У каждого профиля свои задания в работе, опыт и статистика.</p>
+    @if (failed)
+    {
+        <p role="alert" class="message error">Не удалось загрузить профили. Проверь подключение к БД.</p>
+        <button class="secondary" @onclick="LoadAsync">Повторить</button>
+    }
+    else if (players == null)
+    {
+        <p role="status">Загружаем профили…</p>
+    }
+    else if (players.Count == 0)
+    {
+        <ProfileForm />
+    }
+    else if (creating)
+    {
+        <ProfileForm OnCancel="() => creating = false" />
+    }
+    else
+    {
+        <div class="players">
+            @foreach (var player in players)
+            {
+                <a class="player" href="/catalog/@player.Id" @key="player.Id">
+                    <Avatar Name="@player.Name" Icon="@player.Avatar" />
+                    <span class="player-info"><strong>@player.Name</strong><small>@player.Rank</small></span>
+                    <span class="points">@player.TotalXp XP</span>
+                    <span class="arrow" aria-hidden="true">→</span>
+                </a>
+            }
+        </div>
+        <button class="secondary" @onclick="() => creating = true">+ Новый профиль</button>
+    }
+</main>
+@code {
+    private List<ProfileDto>? players;
+    private bool failed;
+    private bool creating;
 
-<h1>BugRoom</h1>
+    protected override Task OnInitializedAsync() => LoadAsync();
 
-<p>Тренажёр поиска и исправления ошибок</p>
-
-<h2>Задание №1. Недоступный сервер</h2>
-
-<p>
-    Приложение успешно запущено, но при переходе
-    на http://localhost:8000 браузер сообщает
-    об ошибке подключения.
-</p>
-
-<pre>
-Now listening on: http://localhost:5127
-</pre>
-
-<HintToggle Text="Обрати внимание на порт, который слушает сервер 1." />
-<HintToggle Text="Обрати внимание на порт, который слушает сервер 2." />
+    private async Task LoadAsync()
+    {
+        failed = false;
+        try
+        {
+            players = await Profiles.GetProfilesAsync();
+        }
+        catch (Exception ex)
+        {
+            Log.LogError(ex, "Не удалось получить профили");
+            failed = true;
+        }
+    }
+}

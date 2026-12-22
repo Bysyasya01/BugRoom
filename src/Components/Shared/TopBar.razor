@@ -1,0 +1,23 @@
+<header class="topbar">
+    <div class="wrap bar-inner">
+        <a class="brand" href="@BrandUrl">
+            <img src="@Assets["bugroom.svg"]" alt="" width="38" height="38" />
+            BugRoom
+        </a>
+        @if (User != null)
+        {
+            <a class="back" href="@(InCatalog ? "/" : BrandUrl)">
+                <span aria-hidden="true">←</span> @(InCatalog ? "Сменить профиль" : "К заданиям")
+            </a>
+            <a href="/profile/@User.Id" class="user-link" aria-label="Профиль @User.Name">
+                <Avatar Name="@User.Name" Icon="@User.Avatar" />
+                <span class="user-name">@User.Name</span>
+            </a>
+        }
+    </div>
+</header>
+@code {
+    [Parameter] public ProfileDto? User { get; set; }
+    [Parameter] public bool InCatalog { get; set; }
+    private string BrandUrl => User == null ? "/" : $"/catalog/{User.Id}";
+}

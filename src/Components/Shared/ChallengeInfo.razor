@@ -1,0 +1,19 @@
+<div class="meta">
+    <span>@Item.Category</span>
+    <span class="level @Item.Difficulty">@Level</span>
+    <span class="points">@Reward XP</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public ChallengeDto Item { get; set; } = default!;
+    [Parameter] public int? CurrentXp { get; set; }
+
+    private int Reward => CurrentXp ?? Item.BaseXp;
+    private string Level => Item.Difficulty switch
+    {
+        Difficulty.Easy => "Легко",
+        Difficulty.Medium => "Средне",
+        Difficulty.Hard => "Сложно",
+        _ => "Без оценки"
+    };
+}

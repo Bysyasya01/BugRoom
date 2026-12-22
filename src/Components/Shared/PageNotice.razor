@@ -1,0 +1,16 @@
+<main class="wrap compact panel">
+    @if (Loading)
+    {
+        <p role="status">Загружаем…</p>
+    }
+    else
+    {
+        <h1>Не удалось открыть страницу</h1>
+        <p role="alert">@Message</p>
+        <a class="secondary" href="/">К профилям</a>
+    }
+</main>
+@code {
+    [Parameter] public bool Loading { get; set; }
+    [Parameter] public string? Message { get; set; }
+}

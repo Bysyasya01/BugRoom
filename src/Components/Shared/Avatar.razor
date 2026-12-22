@@ -1,0 +1,25 @@
+<span class="avatar @Color" aria-hidden="true">@Symbol</span>
+@code {
+    [Parameter] public string Name { get; set; } = "";
+    [Parameter] public string Icon { get; set; } = "";
+
+    private string Color => Icon switch
+    {
+        "bug" => "peach",
+        "code" => "blue",
+        "star" => "gold",
+        "terminal" => "purple",
+        _ => "mint"
+    };
+
+    private string Symbol => Icon switch
+    {
+        "bug" => "🐞",
+        "code" => "</>",
+        "star" => "★",
+        "terminal" => ">_",
+        _ => string.IsNullOrWhiteSpace(Name)
+            ? "?"
+            : System.Globalization.StringInfo.GetNextTextElement(Name.Trim()).ToUpperInvariant()
+    };
+}
